@@ -76,6 +76,11 @@ static cmd_export_t cmds[] = {
 			REQUEST_ROUTE | ONREPLY_ROUTE},
 		{"reginfo_defer", (cmd_function)w_reginfo_defer, {{0,0,0}},
 			REQUEST_ROUTE | ONREPLY_ROUTE},
+		{"reginfo_removal_event", (cmd_function)w_reginfo_removal_event, {
+				{CMD_PARAM_STR, 0, 0},
+				{0,0,0},
+			},
+			REQUEST_ROUTE | ONREPLY_ROUTE | EVENT_ROUTE},
 		{0,0,{{0,0,0}},0}
 	};
 

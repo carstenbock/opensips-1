@@ -199,6 +199,15 @@ int reginfo_parse_event(char *s)
 			if(strncmp(s, "expired", 7) == 0)
 				return EVENT_EXPIRED;
 			break;
+		case 8:
+			/* network-initiated deregistration (TS 24.229 5.4.1.5) */
+			if(strncmp(s, "rejected", 8) == 0)
+				return EVENT_UNREGISTERED;
+			break;
+		case 11:
+			if(strncmp(s, "deactivated", 11) == 0)
+				return EVENT_UNREGISTERED;
+			break;
 		case 9:
 			if(strncmp(s, "refreshed", 9) == 0)
 				return EVENT_CREATED;

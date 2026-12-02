@@ -252,6 +252,29 @@ static str r_registered = str_init("registered");
 static str r_refreshed = str_init("refreshed");
 static str r_expired = str_init("expired");
 static str r_unregistered = str_init("unregistered");
+/* Network-initiated deregistration (TS 24.229 5.4.1.5): "deactivated" when
+ * the S-CSCF expects the UE to register again, "rejected" when it does not.
+ * The script chooses with reginfo_removal_event() before it removes the
+ * contacts and sets it back afterwards (helm KI-372). */
+static str r_deactivated = str_init("deactivated");
+static str r_rejected = str_init("rejected");
+static str *removal_event = &r_unregistered;
+
+int w_reginfo_removal_event(struct sip_msg *msg, str *event)
+{
+	if(event == NULL || event->len == 0 || str_match(event, &r_unregistered)) {
+		removal_event = &r_unregistered;
+	} else if(str_match(event, &r_deactivated)) {
+		removal_event = &r_deactivated;
+	} else if(str_match(event, &r_rejected)) {
+		removal_event = &r_rejected;
+	} else {
+		LM_ERR("unknown event '%.*s' for a removed contact\n",
+				event->len, event->s);
+		return -1;
+	}
+	return 1;
+}
 static str contact_s =
 		str_init("\t\t<contact id=\"%p.%d\" state=\"%.*s\" event=\"%.*s\" "
 						"expires=\"%d\" callid=\"%.*s\">\n");
@@ -841,7 +864,7 @@ str build_reginfo_full(urecord_t *record, ucontact_t *contact, str aor[], unsign
 						break;
 					case UL_CONTACT_DELETE:
 						state = r_terminated;
-						event = r_unregistered;
+						event = *removal_event;
 						expires = 0;
 						break;
 					default:
@@ -873,7 +896,7 @@ str build_reginfo_full(urecord_t *record, ucontact_t *contact, str aor[], unsign
 			*count = *count + 1;
 			process_xml_for_contact(buffer, &rc->c, removed_id(rc, record), 0,
 					r_terminated,
-					rc->type == UL_CONTACT_EXPIRE ? r_expired : r_unregistered,
+					rc->type == UL_CONTACT_EXPIRE ? r_expired : *removal_event,
 					&aor[i], own_gruu, copy_pub, i);
 		}
 

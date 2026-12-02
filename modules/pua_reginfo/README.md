@@ -234,6 +234,21 @@ reply_route[1] {
 ```
 
 
+#### reginfo_removal_event(event)
+
+Chooses the `event` attribute of contacts that the script removes next
+(`remove()` of the registrar module), for a network-initiated deregistration
+(3GPP TS 24.229 5.4.1.5): `deactivated` when the UE is expected to register
+again, `rejected` when it is not. An empty string or `unregistered` sets the
+default back. The setting belongs to the worker process and stays until it is
+changed, so set it back after the removal. Returns -1 for any other value.
+
+```
+        reginfo_removal_event("deactivated");
+        remove("location", "sip:$var(user)@$var(domain)");
+        reginfo_removal_event("");
+```
+
 #### reginfo_update(aor)
 
 
