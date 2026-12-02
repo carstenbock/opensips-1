@@ -298,6 +298,16 @@ int w_add_key(struct sip_msg* _m, void* _d, str* aor, str* key, str* value)
 		} else {
 			kv_del(r->kv_storage, key);
 		}
+		if (have_data_replication()) {
+			/* see urec_kv_seq_key: lets the other nodes order this change */
+			insert_value.is_str = 0;
+			insert_value.i = (int)(urecord_kv_seq(r->kv_storage) + 1);
+			if (!kv_put(r->kv_storage, &urec_kv_seq_key, &insert_value)) {
+				unlock_udomain(domain, aor);
+				LM_ERR("failed to store the K/V change counter\n");
+				return -1;
+			}
+		}
 		replicate_urecord_kv(r);
 	} else {
 		unlock_udomain(domain, aor);

@@ -64,6 +64,28 @@ int cseq_delay = 20;
 
 str urec_store_key = str_init("_urec_kvs");
 
+/* Change counter of the record K/V store, kept in the store itself so that
+ * it replicates and persists with it. A node raises it with every key the
+ * script sets (w_add_key()). Each of those is replicated as a contact update
+ * of its own, and the receiving node may process them in another order than
+ * they were sent (also relative to the update of the save() before them): a
+ * packed store is only taken over if it is not older than the one in place.
+ * Without this, a late older packet removed the keys of a newer one, and a
+ * node was left without e.g. the time of the last authentication. */
+str urec_kv_seq_key = str_init("_urec_kv_seq");
+
+unsigned int urecord_kv_seq(map_t _store)
+{
+	int_str_t **val;
+
+	if (!_store)
+		return 0;
+	val = (int_str_t **)map_find(_store, urec_kv_seq_key);
+	if (!val || !*val || (*val)->is_str)
+		return 0;
+	return (unsigned int)(*val)->i;
+}
+
 /*! \brief
  * Create and initialize new record structure
  */
@@ -130,10 +152,21 @@ void restore_urecord_kv_store(urecord_t *_r, ucontact_t *_c)
 {
 	int_str_t **urec_kv_store;
 
+	map_t incoming;
+
 	urec_kv_store = (int_str_t **)map_find(_c->kv_storage, urec_store_key);
 	if (urec_kv_store) {
+		incoming = store_deserialize(&(*urec_kv_store)->s);
+		if (incoming && urecord_kv_seq(incoming) < urecord_kv_seq(_r->kv_storage)) {
+			LM_DBG("K/V store of '%.*s' (change %u) is older than the one "
+				"in place (change %u) - keeping the one in place\n",
+				_r->aor.len, _r->aor.s, urecord_kv_seq(incoming),
+				urecord_kv_seq(_r->kv_storage));
+			store_destroy(incoming);
+			return;
+		}
 		store_destroy(_r->kv_storage);
-		_r->kv_storage = store_deserialize(&(*urec_kv_store)->s);
+		_r->kv_storage = incoming;
 	}
 }
 

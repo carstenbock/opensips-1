@@ -162,6 +162,10 @@ int persist_urecord_kv_store(urecord_t* _r);
  */
 void restore_urecord_kv_store(urecord_t *_r, ucontact_t *_c);
 
+/* change counter of a record K/V store, 0 if it has none */
+extern str urec_kv_seq_key;
+unsigned int urecord_kv_seq(map_t _store);
+
 /*! \brief
  * Fetch a key from the record-level storage
  * NOTE: assumes the corresponding udomain lock is properly acquired
