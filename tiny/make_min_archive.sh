@@ -16,7 +16,11 @@ clean_build_root() {
 fs_files_debian() {
     local PACKAGES
     PACKAGES=$(dpkg-query -f '${binary:Package}\n' -W 'opensips*')
-    PACKAGES="libc6 $PACKAGES"
+    # libgcc-s1: glibc loads libgcc_s.so.1 at run time when a thread is
+    # cancelled (pthread_cancel) and aborts the process without it. No
+    # package of the image depends on it for every variant, and freeDiameter
+    # cancels its receiver thread whenever a peer connection goes away.
+    PACKAGES="libc6 libgcc-s1 $PACKAGES"
     for pkg in $PACKAGES
     do
         dpkg-query -L $pkg 2> /dev/null
