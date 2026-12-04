@@ -468,9 +468,16 @@ void media_exchange_event_trigger(enum b2b_entity_type et, str *key,
 {
 	struct media_session_leg *msl = (struct media_session_leg *)param;
 
-	/* we always need to identify the media session */
+	/* we always need to identify the media session. The Call-ID alone does
+	 * not name the dialog: an application server holds two dialogs with the
+	 * same Call-ID for a call it serves on the originating and on the
+	 * terminating side, and a replicated event for one of them was applied
+	 * to the other (helm ADR-0077). The dialog ids are the same on every
+	 * node of a dialog replication cluster. */
 	bin_push_str(store, &msl->ms->dlg->callid);
 	bin_push_int(store, msl->leg);
+	bin_push_int(store, msl->ms->dlg->h_entry);
+	bin_push_int(store, msl->ms->dlg->h_id);
 
 	switch (event_type) {
 		case B2B_EVENT_CREATE:
@@ -539,12 +546,38 @@ static void media_exchange_event_received_create(struct dlg_cell *dlg,
 	if (b2b_media_restore_callbacks(msl) >= 0)
 		return; /* success */
 error:
+	/* the last reference: this frees the leg (and it was freed a second
+	 * time right after) */
+	if (msl->b2b_key.s) {
+		/* not our entity to delete */
+		shm_free(msl->b2b_key.s);
+		msl->b2b_key.s = NULL;
+	}
 	MSL_UNREF(msl);
-	media_session_leg_free(msl);
+}
+
+/* The leg of a media session that belongs to a replicated entity: it must
+ * match the entity's key as well, not only the dialog's leg and type. An
+ * event for an entity this node does not know (it has ended here already, or
+ * it never arrived) must not touch another leg. Called with the session
+ * locked. */
+static struct media_session_leg *media_session_get_leg_by_key(
+		struct media_session *ms, int leg, int type, str *instance, str *key)
+{
+	struct media_session_leg *msl;
+
+	for (msl = ms->legs; msl; msl = msl->next) {
+		if (!media_session_match_leg(msl, leg, type, instance))
+			continue;
+		if (msl->b2b_key.s && key && msl->b2b_key.len == key->len &&
+				memcmp(msl->b2b_key.s, key->s, key->len) == 0)
+			return msl;
+	}
+	return NULL;
 }
 
 static void media_exchange_event_received_update(struct dlg_cell *dlg,
-		int leg, bin_packet_t *store)
+		int leg, str *key, bin_packet_t *store)
 {
 	struct media_session_leg *msl = NULL;
 	unsigned int flags, streams, paused;
@@ -556,11 +589,14 @@ static void media_exchange_event_received_update(struct dlg_cell *dlg,
 	if (dlg) {
 		ms = media_session_get(dlg);
 		if (ms) {
-			msl = media_session_get_leg(ms, leg, MEDIA_SESSION_TYPE_FORK, &instance);
+			MEDIA_SESSION_LOCK(ms);
+			msl = media_session_get_leg_by_key(ms, leg, MEDIA_SESSION_TYPE_FORK,
+					&instance, key);
+			MEDIA_SESSION_UNLOCK(ms);
 			if (!msl)
-				LM_ERR("could not get media session leg!\n");
+				LM_DBG("no media session leg for this entity\n");
 		} else {
-			LM_ERR("could not get media session!\n");
+			LM_DBG("no media session for this dialog\n");
 		}
 	}
 
@@ -589,7 +625,7 @@ static void media_exchange_event_received_update(struct dlg_cell *dlg,
 }
 
 static void media_exchange_event_received_delete(struct dlg_cell *dlg,
-		int leg, bin_packet_t *store)
+		int leg, str *key, bin_packet_t *store)
 {
 	int type;
 	str instance;
@@ -606,18 +642,37 @@ static void media_exchange_event_received_delete(struct dlg_cell *dlg,
 
 	ms = media_session_get(dlg);
 	if (!ms) {
-		LM_ERR("could not get media session!\n");
+		/* the leg has ended here already (both nodes saw the end of the
+		 * call), or it never came: nothing to do */
+		LM_DBG("no media session for this dialog\n");
 		return;
 	}
-	msl = media_session_get_leg(ms, leg, type, (instance.len?&instance:NULL));
+	/* The session lock is held from the lookup to the release: the leg can
+	 * be ended on this node in the same moment (a request of the call, the
+	 * end of the dialog), and both paths freed the key. */
+	MEDIA_SESSION_LOCK(ms);
+	msl = media_session_get_leg_by_key(ms, leg, type,
+			(instance.len?&instance:NULL), key);
 	if (!msl) {
-		LM_ERR("could not get media session leg!\n");
+		MEDIA_SESSION_UNLOCK(ms);
+		LM_DBG("no media session leg for this entity\n");
 		return;
 	}
-	/* do not delete the key, as it's being deleted anyway */
+	/* do not delete the entity, as it's being deleted anyway */
 	shm_free(msl->b2b_key.s);
 	msl->b2b_key.s = NULL;
-	MSL_UNREF(msl);
+	msl->b2b_key.len = 0;
+	/* as MSL_UNREF(), with the lock already held */
+	msl->ref--;
+	if (msl->ref == 0) {
+		media_session_leg_free(msl);
+		media_session_release(ms, 1/* release ms lock */);
+	} else {
+		if (msl->ref < 0)
+			LM_BUG("invalid ref for media session leg=%p ref=%d\n",
+					msl, msl->ref);
+		MEDIA_SESSION_UNLOCK(ms);
+	}
 }
 
 void media_exchange_event_received(enum b2b_entity_type et, str *key,
@@ -626,7 +681,7 @@ void media_exchange_event_received(enum b2b_entity_type et, str *key,
 {
 	struct dlg_cell *dlg;
 	str callid;
-	int leg;
+	int leg, h_entry, h_id;
 
 	/* nothing to do */
 	if (store == NULL)
@@ -638,7 +693,18 @@ void media_exchange_event_received(enum b2b_entity_type et, str *key,
 	if (bin_pop_int(store, &leg) != 0)
 		return;
 
-	dlg = media_dlg.get_dlg_by_callid(&callid, 0);
+	if (bin_pop_int(store, &h_entry) != 0 || bin_pop_int(store, &h_id) != 0)
+		return;
+
+	/* by the dialog's ids, not by the Call-ID: see the trigger function */
+	dlg = media_dlg.get_dlg_by_ids((unsigned int)h_entry, (unsigned int)h_id, 0);
+	if (dlg && (dlg->callid.len != callid.len ||
+			memcmp(dlg->callid.s, callid.s, callid.len) != 0)) {
+		LM_WARN("dialog %d.%d has another Call-ID than the replicated "
+				"media leg - ignoring the event\n", h_entry, h_id);
+		media_dlg.dlg_unref(dlg, 1);
+		dlg = NULL;
+	}
 	/* if dlg is null, each function will do the drain */
 
 	switch (event_type) {
@@ -647,10 +713,10 @@ void media_exchange_event_received(enum b2b_entity_type et, str *key,
 			break;
 		case B2B_EVENT_ACK:
 		case B2B_EVENT_UPDATE:
-			media_exchange_event_received_update(dlg, leg, store);
+			media_exchange_event_received_update(dlg, leg, key, store);
 			break;
 		case B2B_EVENT_DELETE:
-			media_exchange_event_received_delete(dlg, leg, store);
+			media_exchange_event_received_delete(dlg, leg, key, store);
 			break;
 		default:
 			LM_WARN("unhandled B2B event %d\n", event_type);
