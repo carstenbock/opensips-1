@@ -36,6 +36,7 @@
 #include "ul_evi.h"
 #include "utime.h"
 #include "ul_cluster.h"
+#include "kv_store.h"
 #include "ul_callback.h"
 #include "usrloc.h"
 
@@ -1535,6 +1536,7 @@ int delete_urecord(udomain_t* _d, str* _aor, struct urecord* _r,
                    char skip_replication)
 {
 	struct ucontact* c, *t;
+	map_t fresh;
 
 	switch (cluster_mode) {
 	case CM_SQL_ONLY:
@@ -1588,6 +1590,24 @@ int delete_urecord(udomain_t* _d, str* _aor, struct urecord* _r,
 
 	if (!skip_replication && location_cluster)
 		replicate_urecord_delete(_r);
+
+	/* With sql_write_mode "write-back" a contact that is in the database is
+	 * only marked as expired above; it and the record stay in memory until
+	 * the timer removed the row. The record is deleted all the same: its
+	 * keys go now. A UE that registers again before the timer ran would
+	 * otherwise continue this record with the old keys and their change
+	 * counter (urec_kv_seq_key), and the keys of the new registration,
+	 * whose counter starts again on the other nodes, would be refused as
+	 * older (helm KI-400). */
+	if (_r->contacts && !_r->is_static) {
+		fresh = map_create(AVLMAP_SHARED);
+		if (fresh) {
+			store_destroy(_r->kv_storage);
+			_r->kv_storage = fresh;
+		} else {
+			LM_ERR("oom: the keys of '%.*s' stay\n", _r->aor.len, _r->aor.s);
+		}
+	}
 
 	release_urecord(_r, skip_replication);
 	return 0;
