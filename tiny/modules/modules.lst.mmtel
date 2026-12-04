@@ -3,6 +3,7 @@ acc
 b2b_entities
 b2b_logic
 cachedb_local
+clusterer
 db_mysql
 dialog
 dialplan
@@ -17,6 +18,7 @@ mi_fifo
 mi_http
 presence_conference
 prometheus
+proto_bin
 proto_hep
 proto_tcp
 proto_udp
