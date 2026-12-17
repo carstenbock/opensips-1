@@ -34,8 +34,10 @@
 #define REG_LOOKUP_NO_RURI_FLAG        (1 << 5)
 #define REG_LOOKUP_UAFILTER_FLAG       (1 << 6)
 #define REG_LOOKUP_MAX_LATENCY_FLAG    (1 << 7)
+#define REG_LOOKUP_CALLER_PREFS_FLAG   (1 << 8)
 
 typedef enum _lookup_rc {
+	LOOKUP_BAD_PREFS = -4,    /* malformed or too many caller preferences */
 	LOOKUP_ERROR = -3,        /* internal error (oom, bug, etc.) */
 	LOOKUP_METHOD_UNSUP = -2, /* contact(s) found, but method not compatible */
 	LOOKUP_NO_RESULTS = -1,   /* no contacts or they all failed to match */

@@ -26,6 +26,7 @@
 
 #include "common.h"
 #include "gruu.h"
+#include "caller_prefs.h"
 
 ucontact_t **selected_cts; /* always has an extra terminating NULL ptr */
 int selected_cts_sz = 20;
@@ -79,6 +80,11 @@ lookup_rc lookup(struct sip_msg *req, udomain_t *d,
 			ua_re = &lookup_flags->ua_re;
 		max_latency = lookup_flags->max_latency;
 	}
+
+	/* before anything is changed: a request with preferences that cannot be
+	 * read is refused (RFC 3841 section 11 for too many of them) */
+	if ((flags & REG_LOOKUP_CALLER_PREFS_FLAG) && reg_cp_parse(req) < 0)
+		return LOOKUP_BAD_PREFS;
 
 	if (!(flags & REG_BRANCH_AOR_LOOKUP_FLAG))
 		dst_branches += get_dset_size();
@@ -359,6 +365,14 @@ static ucontact_t **select_contacts(struct sip_msg *msg, ucontact_t *contacts,
 skip_remaining:
 	selected_cts[count] = NULL;
 
+	/* RFC 3841 7.2: the caller preferences decide which of the contacts stay
+	 * in the target set */
+	if ((flags & REG_LOOKUP_CALLER_PREFS_FLAG) && count > 0) {
+		count = reg_cp_filter(selected_cts, count);
+		if (count == 0)
+			*ret = LOOKUP_NO_RESULTS;
+	}
+
 	if (flags & REG_LOOKUP_LATENCY_SORT_FLAG)
 		qsort(selected_cts, count, sizeof *selected_cts, cmp_ucontact);
 
@@ -380,6 +394,8 @@ static str lookup_flag_names[] = {
 	/* used just for parsing, the returned bitmasks will be ingored after fixup */
 	str_init("case-insensitive"), /* REG_LOOKUP_TMP_REG_ICASE */
 	str_init("extended-regexp"),  /* REG_LOOKUP_TMP_REG_EXTENDED */
+
+	str_init("caller-prefs"),     /* REG_LOOKUP_CALLER_PREFS_FLAG */
 	STR_NULL
 };
 

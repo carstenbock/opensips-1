@@ -67,6 +67,7 @@
 #include "../../lib/reg/pn.h"
 #include "../../lib/reg/common.h"
 #include "../../lib/reg/gruu.h"
+#include "../../lib/reg/caller_prefs.h"
 
 #include "../usrloc/ul_mod.h"
 #include "../signaling/signaling.h"
@@ -256,6 +257,7 @@ static const param_export_t params[] = {
 	{"gruu_cachedb_url",   STR_PARAM, &gruu_cachedb_url.s    },
 	{"gruu_imei_namespace",STR_PARAM, &gruu_imei_namespace.s },
 	{"disable_gruu",       INT_PARAM, &disable_gruu          },
+	{"caller_prefs_max",   INT_PARAM, &reg_caller_prefs_max  },
 
 	/* common registrar modparams */
 	reg_modparams,
@@ -328,6 +330,11 @@ static int mod_init(void)
 	str s;
 
 	LM_INFO("initializing...\n");
+
+	if (reg_caller_prefs_max < 1 || reg_caller_prefs_max > CP_MAX_PREDS) {
+		LM_ERR("caller_prefs_max must be between 1 and %d\n", CP_MAX_PREDS);
+		return -1;
+	}
 
 	/* load SIGNALING API */
 	if(load_sig_api(&sigb)< 0) {

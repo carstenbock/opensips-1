@@ -851,6 +851,27 @@ modparam("registrar", "disable_gruu", 0)
 ```
 
 
+#### caller_prefs_max (int)
+
+
+The number of caller preferences (Accept-Contact and Reject-Contact header
+field values) a request may carry when *lookup()* runs with the
+*'caller-prefs'* flag. A request with more of them makes *lookup()* return
+-4. [RFC 3841](https://tools.ietf.org/html/rfc3841) section 11 recommends a
+limit of around 20, as each preference is evaluated for each contact. The
+value must be between 1 and 64.
+
+
+*Default value is 20.*
+
+
+```opensips title="Set caller_prefs_max parameter"
+...
+modparam("registrar", "caller_prefs_max", 10)
+...
+```
+
+
 #### pn_enable (boolean)
 
 
@@ -1417,6 +1438,25 @@ AoR with a higher latency will be discarded during *lookup()*.
 contacts will be picked in ascending order of their last successful
 pinging latency (fastest ping -> slowest ping). This flag may
 work together with the "max-ping-latency" flag.
+  - *'caller-prefs'* - apply the caller
+preferences of the request ([RFC 3841](https://tools.ietf.org/html/rfc3841)
+section 7.2). The capabilities of a contact are the feature parameters
+([RFC 3840](https://tools.ietf.org/html/rfc3840)) of its registered Contact,
+read from the contact attributes: the script has to store the Contact
+parameters with [attr_avp](#attr_avp-string) when it calls *save()*.
+    - *Reject-Contact* removes each contact that registered all feature
+tags of a header field value and matches them.
+    - *Accept-Contact* removes each contact that does not match a value
+with *require*; with *require* and *explicit* the contact must also have
+registered every feature tag of the value.
+    - A request without these header fields has the implicit preferences
+of RFC 3841 section 7.2.2 (the method, and the event package of a SUBSCRIBE).
+If they leave no contact, they are not applied.
+    - A contact without feature parameters is never removed.
+    - *Request-Disposition: no-fork* keeps one contact: the one with the
+highest q value and, among equal ones, the best match of the Accept-Contact
+values. The other directives of Request-Disposition are not acted on; the
+contacts that are left are forked to in parallel.
 - *AOR (string, optional)* - AOR to lookup for; if
 missing, the RURI is used as AOR;
 
@@ -1434,6 +1474,10 @@ were populated (i.e. there is no need to call t_relay()).
 - **-2** - contacts found, but neither of them
 supports the current SIP method.
 - **-3** - internal error during processing.
+- **-4** - the caller preferences of the request
+are malformed or more than [caller_prefs_max](#caller_prefs_max-int)
+(only with the *'caller-prefs'* flag). Nothing was changed; answer with
+400.
 
 
 In LOCAL_ROUTE it rewrites the RURI of a locally generated request,
@@ -1459,6 +1503,8 @@ lookup("location", "branch"); # lookup with aor branch search;
    #or
 lookup("location", "ua-filtering=/phone/i"); # lookup with user-agent filtering
    #or
+lookup("location", "caller-prefs"); # lookup with caller preferences
+   #or
 lookup("location", "", $var(aor)); # simple lookup with AOR from var
 switch ($retcode) {
     case -1:
@@ -1467,6 +1513,9 @@ switch ($retcode) {
         exit;
     case -2:
         sl_send_reply(405, "Not Found");
+        exit;
+    case -4:
+        sl_send_reply(400, "Bad Request");
         exit;
 };
 ...
